@@ -21,8 +21,9 @@ const DEFAULT_SECOND_SVC = '279048000001524162'; // Private consultation (Online
 export const MAIN_DAILY_CAP   = 42; // 6 consultants x 7
 export const SECOND_DAILY_CAP = 16; // 8 consultants x 2
 
-// Longest Maximum Booking Notice across the consultations (main = 18 days).
-export const BOOKING_HORIZON_DAYS = 18;
+// Longest Maximum Booking Notice across the consultations (main = 19 days
+// since 16-Dec-26; second = 8 to 10 days since 15-Dec-26).
+export const BOOKING_HORIZON_DAYS = 19;
 
 const COUNT_CACHE_TTL = 600;      // seconds; how stale a booked count may be while browsing
 const LAST_KNOWN_TTL  = 86400;    // seconds; last good count, used if Zoho can't be read
