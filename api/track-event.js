@@ -73,6 +73,7 @@ export default async function handler(req, res) {
     platform: platform || undefined,
     corpus: body.corpus || undefined,
     topics: body.topics || undefined,
+    tax_need: body.tax_need ? String(body.tax_need).slice(0, 40) : undefined,
     mode: body.mode || undefined,
     date: body.date || undefined,
     slot: body.slot || undefined,

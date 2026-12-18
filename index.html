@@ -463,6 +463,8 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
   margin-bottom: 6px; margin-top: 16px; text-transform: uppercase; letter-spacing: 0.3px;
 }
 .req { color: var(--danger); margin-left: 2px; }
+.field-hint { font-size: 12px; color: var(--ink-3); margin: 0 0 8px; }
+.field-hint.warn { color: var(--danger); }
 .field {
   width: 100%; padding: 13px 14px; font-size: 15px;
   border: 1px solid var(--border); border-radius: var(--radius);
@@ -1004,10 +1006,23 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
     <input class="field" id="fEmail" type="email" placeholder="you@example.com" oninput="onDetailsInput()" autocomplete="email">
 
     <label class="field-label">I want to discuss <span class="req">*</span></label>
+    <p class="field-hint" id="topicsHint" aria-live="polite">Pick up to 3</p>
     <div class="chip-row">
-      <label class="chip"><input type="checkbox" value="Investments" onchange="onDetailsInput()"> Investments</label>
-      <label class="chip"><input type="checkbox" value="Taxation" onchange="onDetailsInput()"> Taxation</label>
-      <label class="chip"><input type="checkbox" value="Insurance" onchange="onDetailsInput()"> Insurance</label>
+      <label class="chip"><input type="checkbox" value="Investments" onchange="onTopicChange(this)"> Investments</label>
+      <label class="chip"><input type="checkbox" value="Taxation" onchange="onTopicChange(this)"> Taxation</label>
+      <label class="chip"><input type="checkbox" value="Retirement" onchange="onTopicChange(this)"> Retirement</label>
+      <label class="chip"><input type="checkbox" value="Children's education" onchange="onTopicChange(this)"> Children's education</label>
+      <label class="chip"><input type="checkbox" value="Succession planning / will" onchange="onTopicChange(this)"> Succession planning / will</label>
+      <label class="chip"><input type="checkbox" value="Insurance" onchange="onTopicChange(this)"> Insurance</label>
+      <label class="chip"><input type="checkbox" value="Something else" onchange="onTopicChange(this)"> Something else</label>
+    </div>
+
+    <div id="taxNeedBox" style="display: none;">
+      <label class="field-label">Are you looking for help with <span class="req">*</span></label>
+      <div class="chip-row">
+        <label class="chip"><input type="radio" name="taxNeed" value="Tax only" onchange="onDetailsInput()"> Tax only</label>
+        <label class="chip"><input type="radio" name="taxNeed" value="Tax and investments" onchange="onDetailsInput()"> Tax and investments</label>
+      </div>
     </div>
 
     <label class="field-label">Preferred mode <span class="req">*</span></label>
@@ -1020,8 +1035,8 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
     <label class="field-label">Which platform are you currently using for Investments <span class="req">*</span></label>
     <input class="field" id="fPlatform" type="text" maxlength="50" placeholder="e.g. Zerodha, ICICI Direct, none yet" oninput="onDetailsInput()">
 
-    <label class="field-label">Please describe your query in brief <span class="req">*</span></label>
-    <textarea class="field" id="fQuery" rows="3" placeholder="Anything specific you'd like to discuss?" oninput="onDetailsInput()" style="resize: vertical; min-height: 70px; font-family: inherit;"></textarea>
+    <label class="field-label">What would you most like answered on this call? <span class="req">*</span></label>
+    <textarea class="field" id="fQuery" rows="3" placeholder="Up to 3 questions" oninput="onDetailsInput()" style="resize: vertical; min-height: 70px; font-family: inherit;"></textarea>
 
     <div class="error-msg" id="detailsError">
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="6.5" stroke="#e24b4a"/><path d="M7 4v3.5M7 10h.01" stroke="#e24b4a" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -1124,7 +1139,8 @@ var SERVICE_NAME = 'Private consultation (Online)';
 var state = {
   mob: '', cc: '91', corpus: '', corpusLabel: '', track: '',
   name: '', email: '',
-  topics: [],        // multi-select: Investments / Taxation / Insurance
+  topics: [],        // up to 3; values must match the Zoho Bookings field options exactly
+  taxNeed: '',       // Tax only / Tax and investments; asked only for Taxation without Investments
   mode: '',          // single: Normal call / Whatsapp call / Google meet / Zoom call
   platform: '',      // free text
   query: '',         // optional — free-text query description
@@ -1491,6 +1507,7 @@ function trackEvent(type, extra) {
       email: state.email || '',
       corpus: state.corpusLabel || '',
       topics: state.topics || [],
+      tax_need: state.taxNeed || '',
       mode: state.mode || '',
       platform: state.platform || '',
       ts: Date.now()
@@ -1913,6 +1930,21 @@ function goToGbpForm() {
 }
 
 /* ── Step 4: Details (name + email + intake) ── */
+var MAX_TOPICS = 3;
+
+function onTopicChange(el) {
+  var hint = document.getElementById('topicsHint');
+  var tooMany = document.querySelectorAll('#s3 .chip input[type="checkbox"]:checked').length > MAX_TOPICS;
+  if (tooMany) el.checked = false;
+  hint.textContent = tooMany ? 'You can pick up to 3. Untick one to change your choice.' : 'Pick up to 3';
+  hint.classList.toggle('warn', tooMany);
+  onDetailsInput();
+}
+
+function asksTaxNeed(topics) {
+  return topics.indexOf('Taxation') !== -1 && topics.indexOf('Investments') === -1;
+}
+
 function collectDetails() {
   var name = document.getElementById('fName').value.trim();
   var email = document.getElementById('fEmail').value.trim();
@@ -1921,30 +1953,31 @@ function collectDetails() {
   var topics = Array.from(document.querySelectorAll('#s3 .chip input[type="checkbox"]:checked')).map(function(i) { return i.value; });
   var modeEl = document.querySelector('#s3 .chip input[type="radio"][name="mode"]:checked');
   var mode = modeEl ? modeEl.value : '';
-  return { name: name, email: email, topics: topics, mode: mode, platform: platform, query: query };
+  var taxEl = document.querySelector('#s3 input[name="taxNeed"]:checked');
+  var taxNeed = asksTaxNeed(topics) && taxEl ? taxEl.value : '';
+  return { name: name, email: email, topics: topics, taxNeed: taxNeed, mode: mode, platform: platform, query: query };
+}
+
+function detailsValid(d) {
+  return d.name.length >= 2
+    && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)
+    && d.topics.length > 0
+    && (!asksTaxNeed(d.topics) || !!d.taxNeed)
+    && !!d.mode
+    && d.platform.length >= 1
+    && d.query.trim().length >= 5;
 }
 
 function onDetailsInput() {
   var d = collectDetails();
-  var valid = d.name.length >= 2
-    && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)
-    && d.topics.length > 0
-    && !!d.mode
-    && d.platform.length >= 1
-    && d.query.trim().length >= 5;
-  document.getElementById('detailsBtn').disabled = !valid;
+  document.getElementById('taxNeedBox').style.display = asksTaxNeed(d.topics) ? 'block' : 'none';
+  document.getElementById('detailsBtn').disabled = !detailsValid(d);
   document.getElementById('detailsError').classList.remove('show');
 }
 
 async function submitDetails() {
   var d = collectDetails();
-  var valid = d.name.length >= 2
-    && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)
-    && d.topics.length > 0
-    && !!d.mode
-    && d.platform.length >= 1
-    && d.query.trim().length >= 5;
-  if (!valid) {
+  if (!detailsValid(d)) {
     document.getElementById('detailsErrorText').textContent = 'Please fill in all required fields';
     document.getElementById('detailsError').classList.add('show');
     return;
@@ -1952,6 +1985,7 @@ async function submitDetails() {
   state.name = d.name;
   state.email = d.email;
   state.topics = d.topics;
+  state.taxNeed = d.taxNeed;
   state.mode = d.mode;
   state.platform = d.platform;
   state.query = d.query;
@@ -2274,6 +2308,7 @@ async function bookAppointment() {
         country_code: state.cc,
         corpus:       state.corpusLabel,
         topics:       state.topics,
+        tax_need:     state.taxNeed,
         mode:         state.mode,
         platform:     state.platform,
         query:        state.query,

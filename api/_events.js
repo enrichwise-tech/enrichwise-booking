@@ -79,6 +79,8 @@ export async function logEvent(evt) {
     if (record.email)    hash.email = String(record.email);
     if (record.corpus)   hash.corpus = String(record.corpus);
     if (record.topics)   hash.topics = Array.isArray(record.topics) ? record.topics.join(', ') : String(record.topics);
+    // Set on every details step, so a changed answer does not linger.
+    if (record.type === 'details_submitted') hash.tax_need = String(record.tax_need || '');
     if (record.mode)     hash.mode = String(record.mode);
     if (record.platform) hash.platform = String(record.platform);
     if (record.date)     hash.date = String(record.date);

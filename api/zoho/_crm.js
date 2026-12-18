@@ -214,6 +214,7 @@ export async function upsertFunnelLead(info = {}) {
   const ctxParts = [];
   if (info.corpus)         ctxParts.push(`Corpus: ${info.corpus}`);
   if (info.topics)         ctxParts.push(`Topics: ${Array.isArray(info.topics) ? info.topics.join(', ') : info.topics}`);
+  if (info.tax_need)       ctxParts.push(`Tax help needed: ${info.tax_need}`);
   if (info.mode)           ctxParts.push(`Mode: ${info.mode}`);
   if (info.platform)       ctxParts.push(`Platform: ${info.platform}`);
   if (info.date && info.slot) ctxParts.push(`Slot: ${info.date} ${info.slot}`);

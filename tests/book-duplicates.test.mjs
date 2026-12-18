@@ -21,6 +21,7 @@ let redisDown = false;
 let inZoho = [];        // bookings "Zoho" holds, newest first
 let listCalls = 0;      // how often the whole list was read
 let zohoReads = 'ok';   // 'ok' | 'down' | 'slow'
+let sentFields = null;  // form answers on the last booking sent to Zoho
 let zohoDelay = 0;      // ms "Zoho" takes to create a booking
 let zohoRefuses = 0;    // how many creations "Zoho" refuses first
 
@@ -81,6 +82,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (zohoDelay) await new Promise(r => setTimeout(r, zohoDelay));
     if (zohoRefuses > 0) { zohoRefuses--; return J({ response: { returnvalue: { status: 'failure', message: 'Invalid field' } } }); }
     created.push(url);
+    sentFields = JSON.parse(new URLSearchParams(init.body).get('additional_fields'));
     return J({ response: { returnvalue: { status: 'success', booking_id: '#EN-99' + created.length, staff_name: 'Vicky Singh' } } });
   }
   throw new Error('unexpected call: ' + url);
@@ -355,6 +357,19 @@ for (const [mode, mob] of [['down', '9000000038'], ['slow', '9000000039']]) {
   assert.equal((await dupes.findLiveBooking('91', mob)).booking_id, 'EN-507');
 }
 zohoReads = 'ok';
+
+// --- Topics and the tax question (18-Dec-26) ---
+// 29. The tax answer goes to its own Zoho field, only when it was asked and
+//     only with a value Zoho knows.
+r = await call({ date: D1, slot: '3:00 PM', mobile: '9000000041', topics: ['Taxation', "Children's education", 'Succession planning / will'], tax_need: 'Tax only' });
+assert.equal(r.body.ok, true);
+assert.equal(sentFields['I want to discuss'], "Taxation, Children's education, Succession planning / will");
+assert.equal(sentFields['Tax help needed'], 'Tax only');
+for (const [mob, need] of [['9000000042', ''], ['9000000043', undefined], ['9000000044', 'Something odd']]) {
+  r = await call({ date: D1, slot: '3:00 PM', mobile: mob, topics: ['Investments'], tax_need: need });
+  assert.equal(r.body.ok, true);
+  assert.equal('Tax help needed' in sentFields, false);
+}
 
 say('ALL PASSED');
 process.exit(0);

@@ -29,6 +29,9 @@ import { isBlockedDate } from './_blocked-dates.js';
 import { checkCap, clearCountCache } from './_caps.js';
 import { findLiveBooking, findUpcomingBooking, lockBooking, rememberBooking, updateBookingTime } from './_dupes.js';
 
+// Must match the options of the "Tax help needed" field in Zoho Bookings.
+const TAX_NEEDS = ['Tax only', 'Tax and investments'];
+
 const DEFAULT_INSTANT_SVC   = '279048000000733018'; // Private consultation (Online) — 6 staff
 const DEFAULT_PRIORITY_SVC  = '279048000001524162'; // Priority Diagnostic Call — 2 staff, 3-day rolling
 // The Zoho service IDs the app is allowed to route bookings to. Frontend picks
@@ -278,6 +281,8 @@ async function handleRequest(req, res, ctx) {
     'Preferred mode': mode || '',
     'Which platform are you currently using for Investments': truncate(platform, 50)
   };
+  // Optional dropdown in Zoho; sent only when the client was asked.
+  if (TAX_NEEDS.includes(body.tax_need)) additionalFields['Tax help needed'] = body.tax_need;
   if (query && String(query).trim()) {
     additionalFields['Please describe your query in brief'] = truncate(query, 500);
   }
