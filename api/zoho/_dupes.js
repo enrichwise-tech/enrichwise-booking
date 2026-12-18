@@ -87,6 +87,65 @@ export async function findUpcomingBooking(countryCode, mobile) {
   }
 }
 
+const LOCK_TTL     = 90;   // seconds; frees itself if a request dies midway
+const WAIT_STEP_MS = 700;
+const WAIT_STEPS   = 20;   // about 14 seconds
+
+const lockKey = digits => `booking:lock:${digits}`;
+
+/**
+ * Let only one booking per mobile run at a time.
+ *
+ * WHY: a booking is only remembered once Zoho confirms it, which takes a few
+ * seconds. On 17-Dec-2026 two requests for one mobile arrived 4 seconds apart,
+ * neither saw the other, and the client got two consultants at the same time
+ * (#EN-15487 / #EN-15488).
+ *
+ * Returns one of:
+ *   { release }      go ahead; call release() when finished
+ *   { booked }       the other request finished and made this booking
+ *   { busy: true }   the other request is still running after the wait
+ * Never throws: if Redis is unreadable the booking goes ahead unguarded.
+ */
+export async function lockBooking(countryCode, mobile) {
+  const open = { release: async () => {} };
+  const digits = mobileKey(countryCode, mobile);
+  if (!digits) return open;
+  const key = lockKey(digits);
+  const token = `t-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const mine = {
+    release: async () => {
+      try {
+        const redis = getRedis();
+        if (await redis.get(key) === token) await redis.del(key);
+      } catch (err) {
+        console.warn('[dupes] lock release failed, it will expire:', err.message);
+      }
+    }
+  };
+  try {
+    const redis = getRedis();
+    for (let i = 0; i <= WAIT_STEPS; i++) {
+      if (await redis.set(key, token, { nx: true, ex: LOCK_TTL })) {
+        if (i === 0) return mine;
+        // We waited, and the other request has finished. Did it book?
+        const booked = await findUpcomingBooking(countryCode, mobile);
+        if (!booked) return mine;
+        await mine.release();
+        return { booked };
+      }
+      // The client library can resend a SET whose reply was lost, so a
+      // refused SET may be refusing our own lock.
+      if (i === 0 && await redis.get(key) === token) return mine;
+      if (i < WAIT_STEPS) await new Promise(r => setTimeout(r, WAIT_STEP_MS));
+    }
+    return { busy: true };
+  } catch (err) {
+    console.warn('[dupes] lock failed, letting the booking through:', err.message);
+    return open;
+  }
+}
+
 /** Remember a booking this site just made. Never throws. */
 export async function rememberBooking(countryCode, mobile, entry) {
   const digits = mobileKey(countryCode, mobile);

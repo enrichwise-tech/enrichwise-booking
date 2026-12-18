@@ -27,7 +27,7 @@ import { sendAlert } from '../_alert.js';
 import { getRedis } from '../_redis.js';
 import { isBlockedDate } from './_blocked-dates.js';
 import { checkCap, clearCountCache } from './_caps.js';
-import { findUpcomingBooking, rememberBooking, updateBookingTime } from './_dupes.js';
+import { findUpcomingBooking, lockBooking, rememberBooking, updateBookingTime } from './_dupes.js';
 
 const DEFAULT_INSTANT_SVC   = '279048000000733018'; // Private consultation (Online) — 6 staff
 const DEFAULT_PRIORITY_SVC  = '279048000001524162'; // Priority Diagnostic Call — 2 staff, 3-day rolling
@@ -154,7 +154,7 @@ async function handleReschedule(res, { countryCode, mobile, date, slot, time24, 
   });
 }
 
-async function handleRequest(req, res) {
+async function handleRequest(req, res, ctx) {
   setCors(res);
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -202,7 +202,25 @@ async function handleRequest(req, res) {
   // do this itself. The page offers to move that one instead of making a
   // second; there is no way to book two from here.
   {
-    const dup = await findUpcomingBooking(countryCode, mobile);
+    // One booking at a time per mobile, so two requests seconds apart cannot
+    // both get past the check below. Released in handler().
+    const lock = await lockBooking(countryCode, mobile);
+    if (lock.busy) {
+      return res.status(409).json({ error: 'Your booking is still being confirmed. Please wait a minute and check your messages before trying again.' });
+    }
+    ctx.release = lock.release;
+    // The request we waited for booked this very slot: same booking, same
+    // answer, so the customer sees their confirmation rather than an error.
+    if (lock.booked && lock.booked.booking_id && lock.booked.date === date && lock.booked.time24 === time24) {
+      console.log('[zoho/book] repeat request answered with', lock.booked.booking_id);
+      return res.status(200).json({
+        ok: true,
+        booking_id: `#${lock.booked.booking_id}`,
+        service_id: lock.booked.service_id || null,
+        repeat: true
+      });
+    }
+    const dup = lock.booked || await findUpcomingBooking(countryCode, mobile);
     if (dup) {
       console.log('[zoho/book] duplicate stopped for', countryCode + mobile, dup.booking_id, dup.date, dup.slot);
       return res.status(409).json({
@@ -387,9 +405,11 @@ async function handleRequest(req, res) {
 // Writes this request's batched Zoho call counts (see _usage.js) before the
 // function ends, so none are left waiting in memory.
 export default async function handler(req, res) {
+  const ctx = {};
   try {
-    return await handleRequest(req, res);
+    return await handleRequest(req, res, ctx);
   } finally {
+    if (ctx.release) await ctx.release();
     await flushZohoUsage();
   }
 }

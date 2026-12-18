@@ -18,11 +18,17 @@ let created = [];       // appointment POSTs that reached "Zoho"
 let moved = [];         // rescheduleappointment POSTs that reached "Zoho"
 let staffFree = null;   // null = the current consultant is free
 let redisDown = false;
+let zohoDelay = 0;      // ms "Zoho" takes to create a booking
+let zohoRefuses = 0;    // how many creations "Zoho" refuses first
 
 function redisCmd([op, ...a]) {
   const O = String(op).toLowerCase();
   if (O === 'get') return store.has(a[0]) ? store.get(a[0]) : null;
-  if (O === 'set') { store.set(a[0], a[1]); return 'OK'; }
+  if (O === 'set') {
+    if (a.some(x => String(x).toLowerCase() === 'nx') && store.has(a[0])) return null;
+    store.set(a[0], a[1]);
+    return 'OK';
+  }
   if (O === 'del') return store.delete(a[0]) ? 1 : 0;
   if (O === 'incr') { const v = Number(store.get(a[0]) || 0) + 1; store.set(a[0], String(v)); return v; }
   if (O === 'expire' || O === 'hincrby' || O === 'setex') return 1;
@@ -53,6 +59,8 @@ globalThis.fetch = async (url, init = {}) => {
     return J({ response: { status: 'success', returnvalue: { booking_id: form.get('booking_id'), staff_name: 'Vicky Singh', status: 'upcoming' } } });
   }
   if (url.includes('/bookings/v1/json/appointment')) {
+    if (zohoDelay) await new Promise(r => setTimeout(r, zohoDelay));
+    if (zohoRefuses > 0) { zohoRefuses--; return J({ response: { returnvalue: { status: 'failure', message: 'Invalid field' } } }); }
     created.push(url);
     return J({ response: { returnvalue: { status: 'success', booking_id: '#EN-99' + created.length, staff_name: 'Vicky Singh' } } });
   }
@@ -195,6 +203,69 @@ assert.equal(created.length, 1);
 // 15. If Redis cannot be read the booking still goes through.
 redisDown = true;
 assert.equal(await dupes.findUpcomingBooking('91', '9000000005'), null, 'no lookup, no block');
+redisDown = false;
+
+// 16. Two requests for the same mobile and slot while Zoho is still working
+//     (17-Dec-26, EN-15487 / EN-15488): one booking, both told it is booked.
+created = [];
+zohoDelay = 1500;
+let pair = await Promise.all([
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000021' }),
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000021' })
+]);
+assert.equal(created.length, 1, 'two requests at once must make one booking');
+assert.deepEqual(pair.map(p => p.code), [200, 200]);
+assert.equal(pair[0].body.booking_id, pair[1].body.booking_id, 'both get the same booking');
+await new Promise(r => setTimeout(r, 50));
+assert.ok(!store.has('booking:lock:919000000021'), 'the lock must be released');
+
+// 17. Same, but for different times: the second is told about the first.
+created = [];
+pair = await Promise.all([
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000022' }),
+  call({ date: D2, slot: '3:00 PM', mobile: '9000000022' })
+]);
+assert.equal(created.length, 1);
+assert.deepEqual(pair.map(p => p.code).sort(), [200, 409]);
+assert.ok(pair.find(p => p.code === 409).body.duplicate);
+
+// 18. If the first request fails, the one waiting still gets to book.
+created = [];
+zohoRefuses = 1;
+pair = await Promise.all([
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000023' }),
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000023' })
+]);
+assert.equal(created.length, 1, 'the waiting request should book');
+assert.equal(pair.filter(p => p.body.ok).length, 1);
+
+// 19. Different mobiles never wait for each other.
+created = [];
+const t0 = Date.now();
+await Promise.all([
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000024' }),
+  call({ date: D1, slot: '6:00 PM', mobile: '9000000025' })
+]);
+assert.equal(created.length, 2);
+assert.ok(Date.now() - t0 < 2900, 'must run side by side');
+zohoDelay = 0;
+
+// 20. A request stuck past the wait: refused without a second booking, and
+//     not worded like a stale slot.
+created = [];
+store.set('booking:lock:919000000026', 'someone-else');
+r = await call({ date: D1, slot: '6:00 PM', mobile: '9000000026' });
+assert.equal(r.code, 409);
+assert.equal(created.length, 0);
+assert.ok(!STALE_SLOT_RE.test(r.body.error));
+assert.equal(store.get('booking:lock:919000000026'), 'someone-else', 'must not release another request\'s lock');
+
+// 21. Database down: the booking still goes through.
+created = [];
+redisDown = true;
+r = await call({ date: D1, slot: '6:00 PM', mobile: '9000000027' });
+assert.equal(r.body.ok, true);
+assert.equal(created.length, 1);
 redisDown = false;
 
 say('ALL PASSED');
