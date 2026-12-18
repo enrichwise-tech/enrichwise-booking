@@ -15,10 +15,12 @@
  * on purpose is legitimate, and this must never be the reason a real booking
  * fails.
  *
- * Costs no Zoho calls. One Redis read per booking attempt, one write on
- * success.
+ * The index only learns about bookings made in Zoho once a day, so since
+ * 18-Dec-2026 findLiveBooking() also asks Zoho when a client confirms:
+ * usually one extra Zoho call per booking attempt.
  */
 import { getRedis } from '../_redis.js';
+import { zohoGet } from './_client.js';
 
 const INDEX_TTL   = 60 * 60 * 24 * 40; // seconds; comfortably past the 18-day booking window
 const MAX_ENTRIES = 6;                 // per mobile; newest kept
@@ -84,6 +86,122 @@ export async function findUpcomingBooking(countryCode, mobile) {
   } catch (err) {
     console.warn('[dupes] lookup failed, letting the booking through:', err.message);
     return null;
+  }
+}
+
+const LIVE_TIMEOUT_MS = 6000; // past this, go with what the index says
+const LIVE_PER_PAGE   = 100;
+const LIVE_MAX_PAGES  = 3;
+const LIVE_LOOKBACK_MS = 26 * 60 * 60 * 1000; // a little over the daily refresh
+
+const MONTH_OF = iso => MONTHS[parseInt(iso.slice(5, 7), 10) - 1];
+const toBookingsDate = iso => `${iso.slice(8, 10)}-${MONTH_OF(iso)}-${iso.slice(0, 4)}`;
+
+function entryFromZoho(b) {
+  const start = b.start_time || '';
+  return {
+    iso: bookingsDateToIso(start.slice(0, 11)),
+    date: start.slice(0, 11),
+    slot: start.slice(12, 17),
+    time24: start.slice(12),
+    booking_id: (b.booking_id || '').replace(/^#/, ''),
+    service_id: b.service_id || ''
+  };
+}
+
+// "2026-12-18 10:43:05" (IST) -> epoch ms
+const bookedOnMs = s => Date.parse(`${String(s || '').replace(' ', 'T')}+05:30`);
+
+/**
+ * Look for this mobile among the bookings made in Zoho since the index was
+ * last refreshed. Zoho lists the newest bookings first, so this is one call
+ * unless more than 100 came in since yesterday.
+ */
+async function searchZoho(countryCode, mobile) {
+  const digits = mobileKey(countryCode, mobile);
+  const local  = String(mobile || '').replace(/\D/g, '');
+  const indian = String(countryCode) === '91' && local.length === 10;
+  const today  = istTodayIso();
+  const until  = new Date(Date.parse(`${today}T00:00:00Z`) + 40 * 86400000).toISOString().slice(0, 10);
+  const found = [];
+  for (let page = 1; page <= LIVE_MAX_PAGES; page++) {
+    const r = await zohoGet('/bookings/v1/json/fetchappointment', {
+      data: JSON.stringify({
+        from_time: `${toBookingsDate(today)} 00:00:00`,
+        to_time: `${toBookingsDate(until)} 23:59:59`,
+        status: 'upcoming',
+        per_page: LIVE_PER_PAGE,
+        page
+      })
+    });
+    const rv = r.data?.response?.returnvalue;
+    if (!r.ok || !rv) throw new Error(`fetchappointment failed: status ${r.status}`);
+    if (!Array.isArray(rv.response)) break; // "No Match Found"
+    for (const b of rv.response) {
+      if (/cancel/i.test(b.status || '')) continue;
+      const phone = mobileKeyFromPhone(b.customer_contact_no);
+      // Staff sometimes type an Indian mobile without the 91.
+      if (phone !== digits && !(indian && phone === local)) continue;
+      const entry = entryFromZoho(b);
+      if (entry.iso && entry.iso >= today) found.push(entry);
+    }
+    if (found.length || !rv.next_page_available) break;
+    const oldest = Math.min(...rv.response.map(b => bookedOnMs(b.booked_on)));
+    if (!(oldest > Date.now() - LIVE_LOOKBACK_MS)) break;
+  }
+  return found.sort((a, b) => (a.iso + a.time24).localeCompare(b.iso + b.time24))[0] || null;
+}
+
+async function forgetBooking(digits, bookingId) {
+  const redis = getRedis();
+  const left = parseEntries(await redis.get(indexKey(digits))).filter(e => e.booking_id !== bookingId);
+  if (left.length) await redis.set(indexKey(digits), JSON.stringify(left), { ex: INDEX_TTL });
+  else await redis.del(indexKey(digits));
+}
+
+async function liveLookup(countryCode, mobile) {
+  const digits = mobileKey(countryCode, mobile);
+  for (let i = 0; i < MAX_ENTRIES; i++) {
+    const known = await findUpcomingBooking(countryCode, mobile);
+    if (!known) break;
+    if (!known.booking_id) return known;
+    // Still on? It may have been cancelled or moved in Zoho since.
+    const r = await zohoGet('/bookings/v1/json/getappointment', { booking_id: `#${known.booking_id}` });
+    const b = r.data?.response?.returnvalue;
+    if (!r.ok || !b?.status || !b.start_time) return known;
+    const now = entryFromZoho(b);
+    if (/cancel/i.test(b.status) || (now.iso && now.iso < istTodayIso())) {
+      await forgetBooking(digits, known.booking_id);
+      continue;
+    }
+    if (now.iso && (now.iso !== known.iso || now.time24.slice(0, 5) !== known.time24.slice(0, 5))) {
+      await updateBookingTime(countryCode, mobile, known.booking_id, now);
+      return now;
+    }
+    return known;
+  }
+  const found = await searchZoho(countryCode, mobile);
+  if (found) await rememberBooking(countryCode, mobile, found); // so "Move my consultation" finds it
+  return found;
+}
+
+/**
+ * Like findUpcomingBooking, but checked against Zoho at this moment. Never
+ * throws and never waits long: if Zoho is slow or down, the index decides.
+ */
+export async function findLiveBooking(countryCode, mobile) {
+  if (!mobileKey(countryCode, mobile)) return null;
+  let timer;
+  try {
+    return await Promise.race([
+      liveLookup(countryCode, mobile),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Zoho took too long')), LIVE_TIMEOUT_MS); })
+    ]);
+  } catch (err) {
+    console.warn('[dupes] live check failed, using the index:', err.message);
+    return findUpcomingBooking(countryCode, mobile);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

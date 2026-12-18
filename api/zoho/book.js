@@ -27,7 +27,7 @@ import { sendAlert } from '../_alert.js';
 import { getRedis } from '../_redis.js';
 import { isBlockedDate } from './_blocked-dates.js';
 import { checkCap, clearCountCache } from './_caps.js';
-import { findUpcomingBooking, lockBooking, rememberBooking, updateBookingTime } from './_dupes.js';
+import { findLiveBooking, findUpcomingBooking, lockBooking, rememberBooking, updateBookingTime } from './_dupes.js';
 
 const DEFAULT_INSTANT_SVC   = '279048000000733018'; // Private consultation (Online) — 6 staff
 const DEFAULT_PRIORITY_SVC  = '279048000001524162'; // Priority Diagnostic Call — 2 staff, 3-day rolling
@@ -220,7 +220,7 @@ async function handleRequest(req, res, ctx) {
         repeat: true
       });
     }
-    const dup = lock.booked || await findUpcomingBooking(countryCode, mobile);
+    const dup = lock.booked || await findLiveBooking(countryCode, mobile);
     if (dup) {
       console.log('[zoho/book] duplicate stopped for', countryCode + mobile, dup.booking_id, dup.date, dup.slot);
       return res.status(409).json({

@@ -18,6 +18,9 @@ let created = [];       // appointment POSTs that reached "Zoho"
 let moved = [];         // rescheduleappointment POSTs that reached "Zoho"
 let staffFree = null;   // null = the current consultant is free
 let redisDown = false;
+let inZoho = [];        // bookings "Zoho" holds, newest first
+let listCalls = 0;      // how often the whole list was read
+let zohoReads = 'ok';   // 'ok' | 'down' | 'slow'
 let zohoDelay = 0;      // ms "Zoho" takes to create a booking
 let zohoRefuses = 0;    // how many creations "Zoho" refuses first
 
@@ -48,7 +51,23 @@ globalThis.fetch = async (url, init = {}) => {
     return J({ result: wrap(redisCmd(body)) });
   }
   if (url.includes('/oauth/v2/token')) return J({ access_token: 'tok', expires_in: 3600 });
-  if (url.includes('fetchappointment')) return J({ response: { returnvalue: { response: 'No Match Found' } } });
+  if (url.includes('getappointment') || url.includes('fetchappointment')) {
+    if (zohoReads === 'down') return J({ error: 'x' }, 500);
+    if (zohoReads === 'slow') await new Promise(r => setTimeout(r, 8000));
+  }
+  if (url.includes('getappointment')) {
+    const b = inZoho.find(x => x.booking_id === new URL(url).searchParams.get('booking_id'));
+    return J({ response: { status: b ? 'success' : 'failure', returnvalue: b || { message: 'not found' } } });
+  }
+  if (url.includes('fetchappointment')) {
+    const q = JSON.parse(new URL(url).searchParams.get('data'));
+    if (q.service_id) return J({ response: { returnvalue: { response: 'No Match Found' } } }); // daily cap count
+    listCalls++;
+    const live = inZoho.filter(b => b.status === q.status);
+    const from = (q.page - 1) * q.per_page;
+    const page = live.slice(from, from + q.per_page);
+    return J({ response: { returnvalue: { response: page.length ? page : 'No Match Found', next_page_available: live.length > from + q.per_page } } });
+  }
   if (url.includes('rescheduleappointment')) {
     const form = new URLSearchParams(init.body);
     const staffId = form.get('staff_id');
@@ -267,6 +286,75 @@ r = await call({ date: D1, slot: '6:00 PM', mobile: '9000000027' });
 assert.equal(r.body.ok, true);
 assert.equal(created.length, 1);
 redisDown = false;
+
+// --- Checked against Zoho when the client confirms (18-Dec-26) ---
+const istStamp = ms => new Date(ms + 19800000).toISOString().slice(0, 19).replace('T', ' ');
+const zb = (id, phone, start, extra = {}) => ({ booking_id: id, customer_contact_no: phone, start_time: start, status: 'upcoming', service_id: 's', booked_on: istStamp(Date.now() - 3600000), ...extra });
+
+// 22. Staff added a booking in Zoho today: the website stops a second one,
+//     and the client can move it.
+inZoho = [zb('#EN-500', '919000000031', `${D1} 15:00:00`)];
+created = []; moved = []; listCalls = 0;
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000031' });
+assert.equal(r.code, 409);
+assert.equal(r.body.duplicate.booking_id, 'EN-500');
+assert.equal(created.length, 0);
+assert.equal(listCalls, 1);
+verify('9000000031');
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000031', action: 'reschedule' });
+assert.equal(r.body.rescheduled, true);
+assert.equal(moved[0].booking_id, '#EN-500');
+
+// 23. Typed by staff without the 91.
+inZoho = [zb('#EN-501', '9000000032', `${D1} 15:00:00`)];
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000032' });
+assert.equal(r.code, 409);
+// ...but the same digits under another country code are someone else.
+created = [];
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000032', country_code: '971' });
+assert.equal(r.body.ok, true);
+
+// 24. On the index but cancelled in Zoho since: the client can book again.
+await dupes.rebuildDuplicateIndex([zb('#EN-502', '+919000000033', `${D1} 15:00:00`)]);
+inZoho = [zb('#EN-502', '+919000000033', `${D1} 15:00:00`, { status: 'cancel' })];
+created = [];
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000033' });
+assert.equal(r.body.ok, true, 'a cancelled booking must not block');
+assert.equal(created.length, 1);
+
+// 25. First one cancelled, second still on: the live one is reported.
+await dupes.rebuildDuplicateIndex([zb('#EN-503', '+919000000034', `${D1} 15:00:00`), zb('#EN-504', '+919000000034', `${D2} 15:00:00`)]);
+inZoho = [zb('#EN-503', '+919000000034', `${D1} 15:00:00`, { status: 'cancel' }), zb('#EN-504', '+919000000034', `${D2} 15:00:00`)];
+r = await call({ date: D1, slot: '4:30 PM', mobile: '9000000034' });
+assert.equal(r.body.duplicate.booking_id, 'EN-504');
+
+// 26. Moved by staff since: the message shows where it is now.
+await dupes.rebuildDuplicateIndex([zb('#EN-505', '+919000000035', `${D1} 15:00:00`)]);
+inZoho = [zb('#EN-505', '+919000000035', `${D2} 12:00:00`)];
+r = await call({ date: D1, slot: '4:30 PM', mobile: '9000000035' });
+assert.equal(r.body.duplicate.date, D2);
+
+// 27. A busy day: keeps reading until it is past the last daily refresh,
+//     and a normal day takes one call.
+const filler = (n, ageMs) => Array.from({ length: n }, (_, i) => zb('#EN-F' + i, '+91800000' + String(1000 + i), `${D1} 15:00:00`, { booked_on: istStamp(Date.now() - ageMs) }));
+inZoho = [...filler(120, 3600000), zb('#EN-506', '+919000000036', `${D1} 15:00:00`)];
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000036' });
+assert.equal(r.code, 409);
+inZoho = filler(300, 3 * 86400000);
+listCalls = 0;
+r = await call({ date: D2, slot: '4:30 PM', mobile: '9000000037' });
+assert.equal(r.body.ok, true);
+assert.equal(listCalls, 1);
+
+// 28. Zoho's list down or slow: the booking goes ahead, the index still counts.
+inZoho = [];
+for (const [mode, mob] of [['down', '9000000038'], ['slow', '9000000039']]) {
+  zohoReads = mode;
+  assert.equal(await dupes.findLiveBooking('91', mob), null);
+  await dupes.rebuildDuplicateIndex([zb('#EN-507', '+91' + mob, `${D1} 15:00:00`)]);
+  assert.equal((await dupes.findLiveBooking('91', mob)).booking_id, 'EN-507');
+}
+zohoReads = 'ok';
 
 say('ALL PASSED');
 process.exit(0);
