@@ -1017,14 +1017,6 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
       <label class="chip"><input type="checkbox" value="Something else" onchange="onTopicChange(this)"> Something else</label>
     </div>
 
-    <div id="taxNeedBox" style="display: none;">
-      <label class="field-label">Are you looking for help with <span class="req">*</span></label>
-      <div class="chip-row">
-        <label class="chip"><input type="radio" name="taxNeed" value="Tax only" onchange="onDetailsInput()"> Tax only</label>
-        <label class="chip"><input type="radio" name="taxNeed" value="Tax and investments" onchange="onDetailsInput()"> Tax and investments</label>
-      </div>
-    </div>
-
     <label class="field-label">Preferred mode <span class="req">*</span></label>
     <div class="chip-row">
       <label class="chip"><input type="radio" name="mode" value="Normal call" onchange="onDetailsInput()"> Normal call</label>
@@ -1140,7 +1132,6 @@ var state = {
   mob: '', cc: '91', corpus: '', corpusLabel: '', track: '',
   name: '', email: '',
   topics: [],        // up to 3; values must match the Zoho Bookings field options exactly
-  taxNeed: '',       // Tax only / Tax and investments; asked only for Taxation without Investments
   mode: '',          // single: Normal call / Whatsapp call / Google meet / Zoom call
   platform: '',      // free text
   query: '',         // optional — free-text query description
@@ -1507,7 +1498,6 @@ function trackEvent(type, extra) {
       email: state.email || '',
       corpus: state.corpusLabel || '',
       topics: state.topics || [],
-      tax_need: state.taxNeed || '',
       mode: state.mode || '',
       platform: state.platform || '',
       ts: Date.now()
@@ -1941,10 +1931,6 @@ function onTopicChange(el) {
   onDetailsInput();
 }
 
-function asksTaxNeed(topics) {
-  return topics.indexOf('Taxation') !== -1 && topics.indexOf('Investments') === -1;
-}
-
 function collectDetails() {
   var name = document.getElementById('fName').value.trim();
   var email = document.getElementById('fEmail').value.trim();
@@ -1953,16 +1939,13 @@ function collectDetails() {
   var topics = Array.from(document.querySelectorAll('#s3 .chip input[type="checkbox"]:checked')).map(function(i) { return i.value; });
   var modeEl = document.querySelector('#s3 .chip input[type="radio"][name="mode"]:checked');
   var mode = modeEl ? modeEl.value : '';
-  var taxEl = document.querySelector('#s3 input[name="taxNeed"]:checked');
-  var taxNeed = asksTaxNeed(topics) && taxEl ? taxEl.value : '';
-  return { name: name, email: email, topics: topics, taxNeed: taxNeed, mode: mode, platform: platform, query: query };
+  return { name: name, email: email, topics: topics, mode: mode, platform: platform, query: query };
 }
 
 function detailsValid(d) {
   return d.name.length >= 2
     && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)
     && d.topics.length > 0
-    && (!asksTaxNeed(d.topics) || !!d.taxNeed)
     && !!d.mode
     && d.platform.length >= 1
     && d.query.trim().length >= 5;
@@ -1970,7 +1953,6 @@ function detailsValid(d) {
 
 function onDetailsInput() {
   var d = collectDetails();
-  document.getElementById('taxNeedBox').style.display = asksTaxNeed(d.topics) ? 'block' : 'none';
   document.getElementById('detailsBtn').disabled = !detailsValid(d);
   document.getElementById('detailsError').classList.remove('show');
 }
@@ -1985,7 +1967,6 @@ async function submitDetails() {
   state.name = d.name;
   state.email = d.email;
   state.topics = d.topics;
-  state.taxNeed = d.taxNeed;
   state.mode = d.mode;
   state.platform = d.platform;
   state.query = d.query;
@@ -2308,7 +2289,6 @@ async function bookAppointment() {
         country_code: state.cc,
         corpus:       state.corpusLabel,
         topics:       state.topics,
-        tax_need:     state.taxNeed,
         mode:         state.mode,
         platform:     state.platform,
         query:        state.query,

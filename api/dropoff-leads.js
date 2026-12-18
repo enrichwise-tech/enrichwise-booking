@@ -108,7 +108,6 @@ export default async function handler(req, res) {
           email: hash.email || '',
           corpus: hash.corpus || '',
           topics: hash.topics || '',
-          tax_need: hash.tax_need || '',
           mode: hash.mode || '',
           platform: hash.platform || ''
         });
@@ -171,7 +170,6 @@ export default async function handler(req, res) {
           email: d.email || undefined,
           corpus: d.corpus || undefined,
           topics: d.topics || undefined,
-          tax_need: d.tax_need || undefined,
           mode: d.mode || undefined,
           platform: d.platform || undefined,
           note: `Drop-off at "${d.last_stage}" — last active ${new Date(d.last_ts).toISOString()}`

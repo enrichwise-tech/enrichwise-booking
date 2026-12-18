@@ -358,18 +358,13 @@ for (const [mode, mob] of [['down', '9000000038'], ['slow', '9000000039']]) {
 }
 zohoReads = 'ok';
 
-// --- Topics and the tax question (18-Dec-26) ---
-// 29. The tax answer goes to its own Zoho field, only when it was asked and
-//     only with a value Zoho knows.
+// --- Topics (18-Dec-26) ---
+// 29. All topics reach Zoho. The tax question was live for a short while; an
+//     answer from a page still open must not be sent, its field is going.
 r = await call({ date: D1, slot: '3:00 PM', mobile: '9000000041', topics: ['Taxation', "Children's education", 'Succession planning / will'], tax_need: 'Tax only' });
 assert.equal(r.body.ok, true);
 assert.equal(sentFields['I want to discuss'], "Taxation, Children's education, Succession planning / will");
-assert.equal(sentFields['Tax help needed'], 'Tax only');
-for (const [mob, need] of [['9000000042', ''], ['9000000043', undefined], ['9000000044', 'Something odd']]) {
-  r = await call({ date: D1, slot: '3:00 PM', mobile: mob, topics: ['Investments'], tax_need: need });
-  assert.equal(r.body.ok, true);
-  assert.equal('Tax help needed' in sentFields, false);
-}
+assert.equal('Tax help needed' in sentFields, false);
 
 say('ALL PASSED');
 process.exit(0);
