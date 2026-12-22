@@ -16,14 +16,14 @@ import { getRedis } from '../_redis.js';
 import { sendAlert } from '../_alert.js';
 
 const DEFAULT_MAIN_SVC   = '279048000000733018'; // Private consultation (Online)
-const DEFAULT_SECOND_SVC = '279048000001524162'; // Private consultation (Online ), 8-10 days' notice
+const DEFAULT_SECOND_SVC = '279048000001524162'; // Private consultation (Online ), 6-10 days' notice
 
 export const MAIN_DAILY_CAP   = 42; // 6 consultants x 7
 export const SECOND_DAILY_CAP = 16; // 8 consultants x 2
 
-// Longest Maximum Booking Notice across the consultations (main = 19 days
-// since 16-Dec-26; second = 8 to 10 days since 15-Dec-26).
-export const BOOKING_HORIZON_DAYS = 19;
+// Longest Maximum Booking Notice across the consultations (main = 20 days
+// since 22-Dec-26; second = 6 to 10 days since 22-Dec-26).
+export const BOOKING_HORIZON_DAYS = 20;
 
 const COUNT_CACHE_TTL = 600;      // seconds; how stale a booked count may be while browsing
 const LAST_KNOWN_TTL  = 86400;    // seconds; last good count, used if Zoho can't be read

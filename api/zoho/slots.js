@@ -45,7 +45,7 @@ import { isBlockedDate } from './_blocked-dates.js';
 import { checkCap, BOOKING_HORIZON_DAYS } from './_caps.js';
 
 const DEFAULT_INSTANT_SVC   = '279048000000733018'; // Private consultation (Online) - 6 staff, 18-day window
-const DEFAULT_PRIORITY_SVC  = '279048000001524162'; // Second consultation - 8 staff including Yash + Jyoti, 8-10 days' notice
+const DEFAULT_PRIORITY_SVC  = '279048000001524162'; // Second consultation - 8 staff including Yash + Jyoti, 6-10 days' notice
 const DEFAULT_CALLBACK_SVC  = '279048000000841186'; // unused (under-1Cr routes to Zoho Form)
 
 // Instant track combines both services behind the scenes — clients see one
