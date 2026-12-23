@@ -11,6 +11,7 @@
 export const BLOCKED_DATES = new Set([
   '10-Nov-2026', // closed 26-Oct-2026 at user's request; 5 bookings already exist
   '25-Dec-2026', // Christmas, office closed; closed 21-Dec-2026 at user's request
+  '12-Jan-2027', // held 23-Dec-2026 at user's request: not to open today; remove when told
 ]);
 
 export function isBlockedDate(dateStr) {
