@@ -1556,9 +1556,12 @@ async function sendOtp() {
     state.cc = cc;
     state.otpMedium = 'whatsapp';
     document.getElementById('mobDisplay').textContent = '+' + cc + ' ' + mob;
-    document.getElementById('otpMediumLabel').textContent = 'via WhatsApp';
+    // data.slow: WhatsApp did not confirm in time; the code is saved and may arrive late.
+    document.getElementById('otpMediumLabel').textContent = data.slow
+      ? 'via WhatsApp. WhatsApp is slow right now, so it may take a minute.'
+      : 'via WhatsApp';
     resetOtpEmailFallback();
-    trackEvent('otp_sent', { medium: 'whatsapp' });
+    trackEvent('otp_sent', { medium: data.slow ? 'whatsapp_slow' : 'whatsapp' });
     go('s1');
     startTimer(30);
     setTimeout(function() { document.getElementById('o0').focus(); }, 100);

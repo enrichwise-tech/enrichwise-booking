@@ -28,6 +28,8 @@ import { zohoGet, zohoGetJson, zohoPostJson } from './zoho/_client.js';
 import { flushZohoUsage } from './zoho/_usage.js';
 import { checkRedisUsage } from './_usage-check.js';
 import { sendAlert } from './_alert.js';
+import { getRedis } from './_redis.js';
+import { reportStuckOtps } from './_slow-otp.js';
 import { rebuildDuplicateIndex } from './zoho/_dupes.js';
 import { findClashes, cancelClashes } from './zoho/_clashes.js';
 
@@ -410,6 +412,9 @@ async function handleRequest(req, res) {
 // Writes this request's batched Zoho call counts (see _usage.js) before the
 // function ends, so none are left waiting in memory.
 export default async function handler(req, res) {
+  // Visitors whose WhatsApp code was slow and who never got in, if nobody has
+  // asked for a code since to trigger the report (see _slow-otp.js).
+  try { await reportStuckOtps(getRedis()); } catch {}
   try {
     return await handleRequest(req, res);
   } finally {

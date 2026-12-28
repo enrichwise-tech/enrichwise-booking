@@ -18,6 +18,7 @@ function redisCmd([op, ...a]) {
   if (O === 'incr') { const v = Number(store.get(a[0]) || 0) + 1; store.set(a[0], String(v)); return v; }
   if (O === 'expire') return 1;
   if (O === 'hincrby') return 1;
+  if (O === 'zrem') return 0; // slow-code note (added 28-Dec-26)
   throw new Error('cmd ' + op);
 }
 

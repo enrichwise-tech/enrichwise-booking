@@ -7,6 +7,7 @@
  * form (one Zoho CRM search), as gbp_done plus name/email for prefill.
  */
 import { getRedis } from './_redis.js';
+import { clearSlowOtp } from './_slow-otp.js';
 import { alertDatabaseDown } from './_alert.js';
 import { findGbpLead } from './zoho/_crm.js';
 
@@ -83,6 +84,7 @@ export default async function handler(req, res) {
     // existing appointment needs it, so a stranger who knows someone's mobile
     // cannot move their consultation. Bookings do not depend on it.
     await redis.set(`otp_ok:${fullNumber}`, '1', { ex: VERIFIED_TTL_S });
+    await clearSlowOtp(redis, fullNumber);
   } catch (err) {
     console.error('[verify-otp] redis cleanup error:', err.message);
   }

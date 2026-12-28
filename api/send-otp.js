@@ -7,6 +7,11 @@
  */
 import { getRedis } from './_redis.js';
 import { sendAlert, alertDatabaseDown } from './_alert.js';
+import { noteSlowOtp, reportStuckOtps } from './_slow-otp.js';
+
+// How long to wait for WATI. Was 10s until 28-Dec-26, when WATI took longer
+// than that for a few minutes and four visitors were lost.
+export const WATI_TIMEOUT_MS = 20000;
 
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -49,6 +54,7 @@ export default async function handler(req, res) {
   try {
     redis = getRedis();
     console.log('[send-otp] redis client ready');
+    await reportStuckOtps(redis);
   } catch (err) {
     console.error('[send-otp] redis init error:', err.message);
     return res.status(500).json({ error: 'Service unavailable (init). Please try again.' });
@@ -115,7 +121,7 @@ export default async function handler(req, res) {
         'Authorization': `Bearer ${watiToken}`
       },
       body: JSON.stringify(watiPayload)
-    }, 10000);
+    }, WATI_TIMEOUT_MS);
 
     const respText = await watiRes.text();
     console.log('[send-otp] WATI status=', watiRes.status, 'body=', respText.slice(0, 300));
@@ -129,7 +135,16 @@ export default async function handler(req, res) {
     }
   } catch (err) {
     console.error('[send-otp] WATI fetch error:', err.name, err.message);
-    const msg = err.name === 'AbortError' ? 'WATI timed out' : 'WATI unreachable';
+    if (err.name === 'AbortError') {
+      // WATI is slow, not necessarily down: the code is saved and the WhatsApp
+      // often arrives late. Send the visitor to the code screen (it offers the
+      // email code) and alert only if they have not got in 15 minutes later.
+      try { await noteSlowOtp(redis, fullNumber); } catch (e) {
+        sendAlert('OTP send crashed', { mobile: `+${fullNumber}`, error: 'WATI timed out (could not note it for follow-up)' }).catch(() => {});
+      }
+      return res.status(200).json({ success: true, slow: true, message: 'WhatsApp is slow; code may arrive late' });
+    }
+    const msg = 'WATI unreachable';
     sendAlert('OTP send crashed', {
       mobile: `+${fullNumber}`,
       error: `${err.name}: ${err.message}`
