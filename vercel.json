@@ -18,6 +18,6 @@
   ],
   "rewrites": [
     { "source": "/", "destination": "/index.html" },
-    { "source": "/move", "destination": "/index.html" }
+    { "source": "/move", "destination": "/" }
   ]
 }

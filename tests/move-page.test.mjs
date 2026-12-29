@@ -162,7 +162,7 @@ assert.match(page, /want_booking: true/);
 assert.match(page, /state\.rescheduleMode = MOVE_MODE;/);
 assert.match(page, /id="sNoBooking"/);
 const vj = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
-assert.ok(vj.rewrites.some(x => x.source === '/move' && x.destination === '/index.html'));
+assert.ok(vj.rewrites.some(x => x.source === '/move' && x.destination === '/'));
 ok('page move mode and /move route wired');
 
 console.info('ALL PASSED');
