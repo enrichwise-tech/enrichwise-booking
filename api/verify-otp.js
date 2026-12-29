@@ -5,14 +5,30 @@
  * Checks the OTP stored in Upstash Redis. Deletes it on success (one-time use).
  * With check_gbp: true, also says whether this mobile already filled the GBP
  * form (one Zoho CRM search), as gbp_done plus name/email for prefill.
+ * With want_booking: true (the /move page), also returns the mobile's next
+ * upcoming consultation as booking: { date, iso, time, service_id } or null.
  */
 import { getRedis } from './_redis.js';
 import { clearSlowOtp } from './_slow-otp.js';
 import { alertDatabaseDown } from './_alert.js';
 import { findGbpLead } from './zoho/_crm.js';
+import { findLiveBooking } from './zoho/_dupes.js';
 
 const GBP_CHECK_TIMEOUT_MS = 2500;
 const VERIFIED_TTL_S = 7200; // how long a verified mobile may reschedule for
+
+// "17:15:00" or "05:15 PM" -> "5:15 PM"
+function prettyTime(entry) {
+  const t = String(entry.time24 || entry.slot || '');
+  const m = /^(\d{1,2}):(\d{2})/.exec(t);
+  if (!m) return String(entry.slot || '');
+  if (/am|pm/i.test(t)) return t.replace(/^0/, '').toUpperCase();
+  const h = Number(m[1]);
+  return `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
+}
+function describeBooking(b) {
+  return { date: b.date, iso: b.iso, time: prettyTime(b), service_id: b.service_id || null };
+}
 
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -92,6 +108,13 @@ export default async function handler(req, res) {
   // Already filled the GBP form? Lets a plain link skip the corpus step. Only
   // asked for after the OTP proves the number, so name/email go to its owner.
   // Never holds up verification: any error or a slow Zoho means "not known".
+  // The /move page: show the consultation they are about to move. Only after
+  // the code proves the number, so a booking is only shown to its owner.
+  if (body.want_booking) {
+    const b = await findLiveBooking(countryCode, mobile).catch(() => null);
+    return res.status(200).json({ valid: true, booking: b ? describeBooking(b) : null });
+  }
+
   if (body.check_gbp) {
     const gbp = await Promise.race([
       findGbpLead(countryCode, mobile).catch(() => null),

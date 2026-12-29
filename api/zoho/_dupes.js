@@ -159,6 +159,13 @@ async function forgetBooking(digits, bookingId) {
   else await redis.del(indexKey(digits));
 }
 
+// Drop one booking from a mobile's entries (used after a move cancels it).
+export async function forgetBookingFor(countryCode, mobile, bookingId) {
+  const digits = mobileKey(countryCode, mobile);
+  if (!digits || !bookingId) return;
+  try { await forgetBooking(digits, String(bookingId).replace(/^#/, '')); } catch {}
+}
+
 async function liveLookup(countryCode, mobile) {
   const digits = mobileKey(countryCode, mobile);
   for (let i = 0; i < MAX_ENTRIES; i++) {

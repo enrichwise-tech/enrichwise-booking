@@ -21,13 +21,14 @@
  *
  * Zoho requires from_time in "dd-MMM-yyyy HH:mm:ss" 24-hour format.
  */
-import { zohoPost } from './_client.js';
+import { zohoGet, zohoPost } from './_client.js';
 import { flushZohoUsage } from './_usage.js';
 import { sendAlert } from '../_alert.js';
 import { getRedis } from '../_redis.js';
 import { isBlockedDate } from './_blocked-dates.js';
 import { checkCap, clearCountCache } from './_caps.js';
-import { findLiveBooking, findUpcomingBooking, lockBooking, rememberBooking, updateBookingTime } from './_dupes.js';
+import { findLiveBooking, forgetBookingFor, lockBooking, rememberBooking, updateBookingTime } from './_dupes.js';
+import { cancelBooking } from './_clashes.js';
 
 const DEFAULT_INSTANT_SVC   = '279048000000733018'; // Private consultation (Online) — 6 staff
 const DEFAULT_PRIORITY_SVC  = '279048000001524162'; // Priority Diagnostic Call — 2 staff, 3-day rolling
@@ -76,7 +77,7 @@ function to24Hour(slot) {
  * so if the current consultant is busy at the new time we try the ones this
  * slot is offered by before giving up.
  */
-async function handleReschedule(res, { countryCode, mobile, date, slot, time24, staffIds }) {
+async function handleReschedule(res, { countryCode, mobile, date, slot, time24, staffIds, targetServiceId }) {
   const fullNumber = `${countryCode}${mobile}`;
 
   let verified = false;
@@ -89,12 +90,20 @@ async function handleReschedule(res, { countryCode, mobile, date, slot, time24, 
     return res.status(403).json({ error: 'Please confirm your mobile number again before changing your consultation.' });
   }
 
-  const existing = await findUpcomingBooking(countryCode, mobile);
+  // Checked against Zoho now, so bookings the team made or moved today count.
+  const existing = await findLiveBooking(countryCode, mobile);
   if (!existing || !existing.booking_id) {
     return res.status(409).json({ error: 'We could not find your existing consultation. Please refresh the page and try again.' });
   }
   if (existing.date === date && existing.time24 === time24) {
     return res.status(409).json({ error: 'That is the time you already have. Pick a different one to move it.' });
+  }
+
+  // The time they picked belongs to the other consultation: Zoho cannot move a
+  // booking between consultations, so book the new one and cancel the old.
+  if (targetServiceId && existing.service_id && targetServiceId !== existing.service_id
+      && getAllowedServiceIds().includes(targetServiceId)) {
+    return moveAcross(res, { countryCode, mobile, date, slot, time24, existing, targetServiceId });
   }
 
   // The day could be full for that consultation even though the slot shows.
@@ -154,6 +163,86 @@ async function handleReschedule(res, { countryCode, mobile, date, slot, time24, 
   });
 }
 
+/**
+ * Move a booking into the OTHER consultation (added 29-Dec-26 with /move).
+ * Books the new time first with the same client details and answers, then
+ * cancels the old booking, so the client is never left with nothing. If the
+ * cancel fails they briefly have two: the team is alerted to cancel the old.
+ */
+async function moveAcross(res, { countryCode, mobile, date, slot, time24, existing, targetServiceId }) {
+  const oldId = `#${String(existing.booking_id).replace(/^#/, '')}`;
+  const cap = await checkCap(targetServiceId, date, { fresh: true });
+  if (cap.atCap) {
+    return res.status(409).json({ error: 'These slots are not available any more. Please pick another date.' });
+  }
+
+  let old;
+  try {
+    const g = await zohoGet('/bookings/v1/json/getappointment', { booking_id: oldId });
+    old = g.data?.response?.returnvalue;
+  } catch {}
+  if (!old || !old.customer_name) {
+    return res.status(409).json({ error: 'We could not change your consultation just now. Please try again.' });
+  }
+
+  const more = (old.customer_more_info && typeof old.customer_more_info === 'object') ? old.customer_more_info : {};
+  const additional = {};
+  for (const [k, v] of Object.entries(more)) if (v !== null && v !== undefined && String(v).trim()) additional[k] = String(v);
+  const customer = { name: old.customer_name, phone_number: old.customer_contact_no || `+${countryCode}${mobile}` };
+  if (old.customer_email) customer.email = old.customer_email;
+  const notes = [String(old.notes || '').trim(), `Moved from ${oldId}`].filter(Boolean).join(' | ');
+
+  let r;
+  try {
+    r = await zohoPost('/bookings/v1/json/appointment', {
+      service_id: targetServiceId,
+      from_time: `${date} ${time24}`,
+      customer_details: JSON.stringify(customer),
+      additional_fields: JSON.stringify(additional),
+      time_zone: TIME_ZONE,
+      notes
+    });
+  } catch (err) {
+    sendAlert('Move crashed', { booking_id: oldId, date, slot, error: err.message }).catch(() => {});
+    return res.status(500).json({ error: 'We could not change your consultation just now. Please try again.' });
+  }
+  const rv = r.data?.response?.returnvalue || {};
+  const msg = rv.message || '';
+  if (!r.ok || rv.status === 'failure' || !rv.booking_id || /mandatory|invalid|error|not available|busy|unavailable/i.test(msg)) {
+    console.log('[zoho/book] move across failed', oldId, msg);
+    return res.status(409).json({ error: 'That time is not available any more. Please pick a different time.', zoho_message: msg || undefined });
+  }
+  const newId = String(rv.booking_id).replace(/^#/, '');
+
+  const cancelled = await cancelBooking(oldId).catch(err => ({ ok: false, message: err.message }));
+  if (!cancelled.ok) {
+    sendAlert('Move: old booking NOT cancelled', {
+      mobile: `+${countryCode}${mobile}`, old_booking: oldId, new_booking: `#${newId}`,
+      effect: 'Client has two bookings - cancel the old one in Zoho', zoho_message: cancelled.message || ''
+    }).catch(() => {});
+  }
+
+  await rememberBooking(countryCode, mobile, { date, slot, time24, booking_id: newId, service_id: targetServiceId });
+  if (cancelled.ok) await forgetBookingFor(countryCode, mobile, oldId);
+  try {
+    const redis = getRedis();
+    const jobs = [];
+    for (const d of new Set([date, existing.date])) {
+      for (const id of getAllowedServiceIds()) jobs.push(redis.del(`zoho:slots:${id}:${d}`));
+    }
+    jobs.push(clearCountCache(targetServiceId, date));
+    if (existing.service_id) jobs.push(clearCountCache(existing.service_id, existing.date));
+    await Promise.allSettled(jobs);
+  } catch {}
+
+  console.log('[zoho/book] moved across', oldId, '->', `#${newId}`, date, time24);
+  return res.status(200).json({
+    ok: true, rescheduled: true, moved_across: true,
+    booking_id: `#${newId}`, staff_name: rv.staff_name || null,
+    previous: { date: existing.date, slot: existing.slot }
+  });
+}
+
 async function handleRequest(req, res, ctx) {
   setCors(res);
   if (req.method === 'OPTIONS') return res.status(204).end();
@@ -169,6 +258,21 @@ async function handleRequest(req, res, ctx) {
   if (!track || !['instant', 'callback'].includes(track)) {
     return res.status(400).json({ error: 'Invalid track' });
   }
+  // Moving an existing consultation (the /move page or "Move my consultation
+  // here"): the client's details are already on the booking.
+  if (body.action === 'reschedule') {
+    if (!date || !slot || !mobile || !/^\d{6,15}$/.test(String(mobile))) {
+      return res.status(400).json({ error: 'Missing required fields (date, slot, mobile)' });
+    }
+    if (isBlockedDate(date)) {
+      return res.status(409).json({ error: 'This date is no longer available. Please pick another date.' });
+    }
+    const t24 = to24Hour(slot);
+    if (!t24) return res.status(400).json({ error: `Could not parse slot "${slot}"` });
+    const ids = Array.isArray(body.staff_ids) ? body.staff_ids.map(String).filter(Boolean) : [];
+    return handleReschedule(res, { countryCode, mobile, date, slot, time24: t24, staffIds: ids, targetServiceId: requestedServiceId });
+  }
+
   if (!date || !slot || !name || !email || !mobile) {
     return res.status(400).json({ error: 'Missing required fields (date, slot, name, email, mobile)' });
   }
@@ -191,11 +295,6 @@ async function handleRequest(req, res, ctx) {
   }
 
   const staffIds = Array.isArray(body.staff_ids) ? body.staff_ids.map(String).filter(Boolean) : [];
-
-  // Moving the consultation they already have, rather than making a new one.
-  if (body.action === 'reschedule') {
-    return handleReschedule(res, { countryCode, mobile, date, slot, time24, staffIds });
-  }
 
   // Already has a consultation coming up? Zoho's own "Slots per Customer"
   // limit does not apply to bookings made through the API, so the site has to

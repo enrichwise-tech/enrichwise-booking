@@ -1042,12 +1042,12 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
 
   <!-- STEP 5: Calendar + slot picker -->
   <div class="screen" id="s4">
-    <button class="back" onclick="go('s3')">
+    <button class="back" id="slotBack" onclick="go('s3')">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 12L6 8l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Back
     </button>
-    <h1>Pick a slot</h1>
-    <p class="sub">Real-time availability.</p>
+    <h1 id="slotTitle">Pick a slot</h1>
+    <p class="sub" id="slotSub">Real-time availability.</p>
     <p class="sub tz-note" id="tzNote"></p>
 
     <div class="cal-wrap">
@@ -1080,6 +1080,14 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
     </button>
   </div>
 
+  <!-- /move: no upcoming consultation for this mobile -->
+  <div class="screen" id="sNoBooking" data-hide-step="1">
+    <h1>No upcoming consultation found</h1>
+    <p class="sub">We could not find a consultation booked with <strong id="noBookingMob"></strong>. If you booked with a different number, go back and use that one.</p>
+    <button class="btn" onclick="window.location.href='/'"><span class="btn-text">Book a consultation →</span></button>
+    <div class="resend-wrap"><span class="resend-link" onclick="go('s0')">Use a different number</span></div>
+  </div>
+
   <!-- STEP 6: Confirmation -->
   <div class="screen" id="s5" data-hide-step="1">
     <div class="success-icon">
@@ -1090,11 +1098,11 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
       <p class="sub">Confirmation sent to your email and WhatsApp.</p>
     </div>
     <div class="conf-card">
-      <div class="conf-row"><span class="conf-key">Name</span><span class="conf-val" id="cName"></span></div>
+      <div class="conf-row" id="cNameRow"><span class="conf-key">Name</span><span class="conf-val" id="cName"></span></div>
       <div class="conf-row"><span class="conf-key">Mobile</span><span class="conf-val" id="cMobile"></span></div>
       <div class="conf-row"><span class="conf-key">Service</span><span class="conf-val" id="cService"></span></div>
       <div class="conf-row"><span class="conf-key">Date &amp; time</span><span class="conf-val" id="cWhen"></span></div>
-      <div class="conf-row"><span class="conf-key">Mode</span><span class="conf-val" id="cMode"></span></div>
+      <div class="conf-row" id="cModeRow"><span class="conf-key">Mode</span><span class="conf-val" id="cMode"></span></div>
     </div>
   </div>
 
@@ -1141,6 +1149,10 @@ var state = {
 };
 var timerInterval = null;
 
+// appointments.enrichwise.com/move: change an existing consultation. Mobile +
+// code, then straight to the calendar; no wealth question, no details form.
+var MOVE_MODE = /^\/move\/?$/.test(window.location.pathname);
+
 // s0/s1 = step 1 (mobile + OTP), s2 = step 2 (corpus), s3 = step 3 (details), s4 = step 4 (slot)
 var STEP_MAP = { s0: 1, s1: 1, s2: 2, s3: 3, s4: 4 };
 var TOTAL_STEPS = 4;
@@ -1174,9 +1186,10 @@ function updateStepIndicator(screenId) {
 
 // Initial render of step indicator on page load
 document.addEventListener('DOMContentLoaded', function() {
+  if (MOVE_MODE) setupMoveMode();
   updateStepIndicator('s0');
   initTestimonials();
-  handleGbpReturn();
+  if (!MOVE_MODE) handleGbpReturn();
 });
 
 /* ── Detect return from GBP form via URL params ──
@@ -1769,7 +1782,9 @@ async function verifyOtp() {
     var res = await fetch(API_BASE + '/api/verify-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mobile: state.mob, country_code: state.cc, otp: code, check_gbp: !state.fromGbp })
+      body: JSON.stringify(MOVE_MODE
+        ? { mobile: state.mob, country_code: state.cc, otp: code, want_booking: true }
+        : { mobile: state.mob, country_code: state.cc, otp: code, check_gbp: !state.fromGbp })
     });
     var data = await res.json();
     if (!res.ok || !data.valid) throw new Error('invalid');
@@ -1787,7 +1802,9 @@ async function verifyOtp() {
       var fullKey = 'otp_ok:' + state.cc + state.mob;
       localStorage.setItem(fullKey, String(Date.now()));
     } catch(e) {}
-    if (state.fromGbp) {
+    if (MOVE_MODE) {
+      startMove(data.booking);
+    } else if (state.fromGbp) {
       // User came back from GBP form — skip corpus, auto-set to Priority track
       state.track = 'instant';
       state.corpus = 'gbp_client';
@@ -2270,8 +2287,44 @@ function setSlotBtnText(t) {
   if (e) e.textContent = t;
 }
 function clearDuplicateNotice() {
-  state.rescheduleMode = false;
-  setSlotBtnText('Confirm booking →');
+  state.rescheduleMode = MOVE_MODE;
+  setSlotBtnText(MOVE_MODE ? 'Move my consultation here →' : 'Confirm booking →');
+}
+
+/* ── /move page ── */
+function setupMoveMode() {
+  document.title = 'Move your consultation | Enrichwise';
+  document.getElementById('mobTitle').textContent = 'Move your consultation';
+  document.getElementById('mobSub').textContent = 'Enter the mobile number you booked with.';
+  STEP_MAP = { s0: 1, s1: 1, s4: 2 };
+  TOTAL_STEPS = 2;
+}
+
+// "2027-01-03" + "5:15 PM" -> "Sun 03-Jan-27, 5:15 PM"
+function prettyBooking(b) {
+  var d = new Date(b.iso + 'T12:00:00Z');
+  var days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  var mons = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  if (isNaN(d.getTime())) return b.date + ', ' + b.time;
+  return days[d.getUTCDay()] + ' ' + String(d.getUTCDate()).padStart(2, '0') + '-' + mons[d.getUTCMonth()] + '-' +
+    String(d.getUTCFullYear()).slice(2) + ', ' + b.time;
+}
+
+function startMove(b) {
+  if (!b) {
+    document.getElementById('noBookingMob').textContent = '+' + state.cc + ' ' + state.mob;
+    go('sNoBooking');
+    return;
+  }
+  state.track = 'instant';
+  state.moveBooking = b;
+  document.getElementById('slotBack').style.display = 'none';
+  document.getElementById('slotTitle').textContent = 'Pick a new time';
+  document.getElementById('slotSub').textContent = 'Your consultation is on ' + prettyBooking(b) + '.';
+  document.getElementById('cNameRow').style.display = 'none';
+  document.getElementById('cModeRow').style.display = 'none';
+  go('s4');
+  loadSlots();
 }
 
 async function bookAppointment() {
