@@ -1084,7 +1084,7 @@ h1 { font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.4p
   <div class="screen" id="sNoBooking" data-hide-step="1">
     <h1>No upcoming consultation found</h1>
     <p class="sub">We could not find a consultation booked with <strong id="noBookingMob"></strong>. If you booked with a different number, go back and use that one.</p>
-    <button class="btn" onclick="window.location.href='/'"><span class="btn-text">Book a consultation →</span></button>
+    <button class="btn" onclick="bookInsteadOfMove()"><span class="btn-text">Book a consultation →</span></button>
     <div class="resend-wrap"><span class="resend-link" onclick="go('s0')">Use a different number</span></div>
   </div>
 
@@ -2308,6 +2308,22 @@ function prettyBooking(b) {
   if (isNaN(d.getTime())) return b.date + ', ' + b.time;
   return days[d.getUTCDay()] + ' ' + String(d.getUTCDate()).padStart(2, '0') + '-' + mons[d.getUTCMonth()] + '-' +
     String(d.getUTCFullYear()).slice(2) + ', ' + b.time;
+}
+
+// No booking found on /move: carry on as a normal booking. The mobile is
+// already verified, so go straight to the next step instead of asking for the
+// code again.
+function bookInsteadOfMove() {
+  MOVE_MODE = false;
+  state.rescheduleMode = false;
+  STEP_MAP = { s0: 1, s1: 1, s2: 2, s3: 3, s4: 4 };
+  TOTAL_STEPS = 4;
+  document.title = 'Book an Appointment — Enrichwise';
+  document.getElementById('mobTitle').textContent = 'Book an appointment';
+  document.getElementById('mobSub').textContent = 'Enter your mobile number to get started.';
+  try { history.replaceState(null, '', '/'); } catch (e) {}
+  setSlotBtnText('Confirm booking →');
+  go('s2');
 }
 
 function startMove(b) {

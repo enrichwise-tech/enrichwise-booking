@@ -161,6 +161,9 @@ assert.match(page, /var MOVE_MODE = \/\^\\\/move\\\/\?\$\/\.test\(window\.locati
 assert.match(page, /want_booking: true/);
 assert.match(page, /state\.rescheduleMode = MOVE_MODE;/);
 assert.match(page, /id="sNoBooking"/);
+assert.match(page, /onclick="bookInsteadOfMove\(\)"/, 'no-booking button continues without a second code');
+assert.match(page, /function bookInsteadOfMove\(\) \{[\s\S]*?MOVE_MODE = false;[\s\S]*?go\('s2'\);/);
+assert.doesNotMatch(page, /window\.location\.href='\/'"><span class="btn-text">Book a consultation/);
 const vj = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
 assert.ok(vj.rewrites.some(x => x.source === '/move' && x.destination === '/'));
 ok('page move mode and /move route wired');
