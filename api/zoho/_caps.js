@@ -19,7 +19,7 @@ const DEFAULT_MAIN_SVC   = '279048000000733018'; // Private consultation (Online
 const DEFAULT_SECOND_SVC = '279048000001524162'; // Private consultation (Online ), 6-10 days' notice
 
 export const MAIN_DAILY_CAP   = 46; // was 42; 4 moved from the second consultation 22-Dec-26
-export const SECOND_DAILY_CAP = 17; // 12 -> 17 on 28-Dec-26 for Yash's full weekdays from 04-Jan-27 (+5); total 63 a day
+export const SECOND_DAILY_CAP = 12; // back to 12 on 30-Dec-26 at user's request (was 17 from 28-Dec-26); total 58 a day
 
 // Longest Maximum Booking Notice across the consultations (main = 19 days
 // since 23-Dec-26 (20 on 22-Dec only); second = 6 to 10 days since 22-Dec-26).
