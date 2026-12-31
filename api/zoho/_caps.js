@@ -18,8 +18,8 @@ import { sendAlert } from '../_alert.js';
 const DEFAULT_MAIN_SVC   = '279048000000733018'; // Private consultation (Online)
 const DEFAULT_SECOND_SVC = '279048000001524162'; // Private consultation (Online ), 6-10 days' notice
 
-export const MAIN_DAILY_CAP   = 51; // 46 -> 51 on 30-Dec-26 (5 places moved from the second consultation); total 63 a day
-export const SECOND_DAILY_CAP = 12; // back to 12 on 30-Dec-26 at user's request (was 17 from 28-Dec-26); total 63 with main 51
+export const MAIN_DAILY_CAP   = 53; // 51 -> 53 on 31-Dec-26 (2 places moved from the second consultation); total 63 a day
+export const SECOND_DAILY_CAP = 10; // 12 -> 10 on 31-Dec-26 at user's request; total 63 with main 53
 
 // Longest Maximum Booking Notice across the consultations (main = 19 days
 // since 23-Dec-26 (20 on 22-Dec only); second = 6 to 10 days since 22-Dec-26).
